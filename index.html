@@ -128,6 +128,14 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 #drop b{display:block;font-size:17px;margin-bottom:6px}
 #toast{position:fixed;left:50%;bottom:96px;transform:translate(-50%,10px);background:#1b2430;border:1px solid #2b3a4a;color:var(--text);padding:10px 16px;border-radius:11px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:80;max-width:80vw}
 #toast.show{opacity:1;transform:translate(-50%,0);border-color:#37495c}
+#unblock{
+  position:fixed;left:50%;bottom:138px;transform:translate(-50%,10px);z-index:75;
+  background:linear-gradient(180deg,#6ff0b1,#4fd393);color:#082016;font-weight:700;font-size:14px;
+  padding:12px 22px;border-radius:999px;box-shadow:0 12px 30px -10px rgba(80,220,160,.7);
+  opacity:0;pointer-events:none;transition:.2s;white-space:nowrap
+}
+#unblock.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#unblock:hover{filter:brightness(1.06)}
 
 @media (max-width:820px){
   .app{padding:0 10px}
@@ -142,6 +150,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   .track{grid-template-columns:30px 1fr auto; }
   .track .tstate{display:none}
   #toast{bottom:150px}
+  #unblock{bottom:186px}
 }
 </style>
 </head>
@@ -235,6 +244,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 <audio id="audio" preload="metadata"></audio>
 
 <div id="drop"><div class="box"><b>松手即可播放</b>支持 MP3 / FLAC / M4A / OGG / WAV，本地文件不会上传</div></div>
+<button id="unblock">▶ 点这里播放</button>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -249,6 +259,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   const PREF_KEY = 'c418-player-prefs-v1';
   const CACHE_TTL = 30 * 60 * 1000; // 列表缓存 30 分钟
   const AUDIO_RE = /\.(mp3|flac|m4a|aac|ogg|oga|opus|wav)$/i;
+  // 本地双击 index.html 打开时（file://），同目录没有音频文件，必须直接走 CDN，
+  // 否则会先试 ./xxx.mp3 失败、再异步重试，异步的 play() 会被浏览器的自动播放策略拦掉。
+  const IS_FILE = location.protocol === 'file:';
 
   // 构建时生成的离线兜底列表（GitHub API 不可用时使用）
   const FALLBACK_FILES = [
@@ -345,6 +358,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     repeat: 'off', // off | all | one
     seeking: false,
     source: '',
+    srcLabel: '',   // 当前实际音源：同源 / jsDelivr / GitHub raw
+    wantPlay: false, // 被拦截但用户确实想播
+    watchdog: 0,
   };
 
   /* ============ 提示 ============ */
@@ -384,6 +400,21 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     return true;
   }
 
+  /* 直接问 GitHub：仓库里现在有哪些音频文件 */
+  async function fetchList() {
+    const res = await fetch('https://api.github.com/repos/' + OWNER + '/' + REPO + '/git/trees/' + BRANCH + '?recursive=1', {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (res.status === 403 || res.status === 429) throw new Error('GitHub API 限流，稍再点 ⟳ 重试');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const list = (data.tree || [])
+      .filter((t) => t.type === 'blob' && AUDIO_RE.test(t.path))
+      .map((t) => ({ p: t.path, size: t.size || 0 }));
+    if (!list.length) throw new Error('仓库里还没扫到音频文件');
+    return list;
+  }
+
   async function loadTracks(force) {
     $('skeleton').hidden = false;
     $('list').hidden = true;
@@ -396,22 +427,14 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
         if (cached && Date.now() - cached.ts < CACHE_TTL && Array.isArray(cached.files) && cached.files.length) {
           applyRemote(cached.files, '本地缓存');
           finishLoading();
+          revalidate(); // 后台再对一遍答案，仓库里新传的歌出现时列表会自己更新
           return;
         }
       } catch (e) { /* ignore */ }
     }
 
     try {
-      const res = await fetch('https://api.github.com/repos/' + OWNER + '/' + REPO + '/git/trees/' + BRANCH + '?recursive=1', {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (res.status === 403 || res.status === 429) throw new Error('GitHub API 限流，稍再点 ⟳ 重试');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      const list = (data.tree || [])
-        .filter((t) => t.type === 'blob' && AUDIO_RE.test(t.path))
-        .map((t) => ({ p: t.path, size: t.size || 0 }));
-      if (!list.length) throw new Error('仓库里还没扫到音频文件');
+      const list = await fetchList();
       localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), files: list }));
       applyRemote(list, '已从 GitHub 同步');
     } catch (err) {
@@ -427,6 +450,22 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     } finally {
       finishLoading();
     }
+  }
+
+  /* 静默重新校验：列表没变化就什么都不做，有新歌就悄悄换上新列表 */
+  async function revalidate() {
+    let list;
+    try { list = await fetchList(); } catch (e) { return; } // 静默失败，继续用缓存
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), files: list }));
+    const before = state.remote.map((t) => t.p).join('\n');
+    if (before === list.map((t) => t.p).join('\n')) return;
+    const curPath = state.cur ? state.cur.p : '';
+    applyRemote(list, '已从 GitHub 同步');
+    if (curPath) {
+      const again = state.files.find((t) => t.p === curPath);
+      if (again) { state.cur = again; highlight(); updateNowPlaying(); }
+    }
+    toast('歌单已更新，现在是 ' + list.length + ' 首', 2400);
   }
 
   function finishLoading() {
@@ -497,26 +536,88 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     if (t.local) return [t.url];
     if (/^https?:\/\//i.test(t.p)) return [t.p]; // Release 附件等绝对地址
     const p = encPath(t.p);
-    return [
-      './' + p,
-      'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + p,
-      'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + p,
-    ];
+    const raw = 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + p;
+    const jsd = 'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + p;
+    if (IS_FILE) return [jsd, raw]; // 本地打开时没有「同源」可用，jsDelivr 在国内更通
+    return ['./' + p, jsd, raw];
+  }
+
+  function srcLabelOf(url) {
+    if (!url) return '';
+    if (/^blob:/i.test(url)) return '本地文件';
+    if (/raw\.githubusercontent\.com/i.test(url)) return 'GitHub raw';
+    if (/jsdelivr/i.test(url)) return 'jsDelivr';
+    return '同源';
   }
 
   function play(track, autoplay) {
     if (!track) return;
     state.cur = track;
     state.attempt = 0;
+    state.srcLabel = '';
     const urls = candidates(track);
     audio.src = urls[0];
     audio.load();
-    if (autoplay !== false) {
-      audio.play().catch(() => { /* 浏览器拦截自动播放时等待用户再点 */ });
-    }
+    if (autoplay !== false) requestPlay();
     updateNowPlaying();
     highlight();
     savePrefs();
+    armWatchdog(track);
+  }
+
+  /* 音源卡住不动时（国内访问 raw.githubusercontent 常常只是挂着不报错），
+     等 12 秒还没出声就换下一个音源。 */
+  function clearWatchdog() { if (state.watchdog) { clearTimeout(state.watchdog); state.watchdog = 0; } }
+
+  function armWatchdog(track) {
+    clearWatchdog();
+    state.watchdog = setTimeout(() => {
+      state.watchdog = 0;
+      if (!state.cur || state.cur !== track) return;
+      if (audio.readyState >= 2 || audio.currentTime > 0.2) return; // 已经在放了
+      const urls = candidates(track);
+      if (state.attempt + 1 < urls.length) {
+        state.attempt += 1;
+        audio.src = urls[state.attempt];
+        audio.load();
+        requestPlay();
+        toast('音源加载太慢，自动切换到备用线路…', 2600);
+        armWatchdog(track);
+      } else {
+        toast('加载失败：三路音源都没通，检查一下网络（或换用 Pages 地址）', 4000);
+      }
+    }, 12000);
+  }
+
+  /* 统一走这里播放，专门处理浏览器的自动播放拦截（Edge/Chrome/Safari 都有） */
+  function requestPlay() {
+    let p;
+    try { p = audio.play(); } catch (e) { return onPlayRejected(e); }
+    if (p && typeof p.catch === 'function') p.catch(onPlayRejected);
+  }
+
+  function onPlayRejected(err) {
+    if (!err) return;
+    const name = err.name || '';
+    if (name === 'AbortError') return; // 换了音源导致的正常中断
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      state.wantPlay = true;
+      showUnblock(true);
+      toast('Edge 拦截了自动播放：点「▶ 点这里播放」，或直接再点一下播放键', 4200);
+      return;
+    }
+    if (name === 'NotSupportedError') {
+      toast('这个格式当前浏览器不支持播放');
+      return;
+    }
+    console.warn('[player] play() rejected:', name, err.message);
+  }
+
+  function showUnblock(show) {
+    const el = $('unblock');
+    if (!el) return;
+    el.hidden = false;
+    el.classList.toggle('show', !!show);
   }
 
   function currentViewIndex() {
@@ -526,7 +627,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   function next(manual) {
     const v = state.view;
     if (!v.length) return;
-    if (!manual && state.repeat === 'one' && state.cur) { audio.currentTime = 0; audio.play().catch(() => {}); return; }
+    if (!manual && state.repeat === 'one' && state.cur) { audio.currentTime = 0; requestPlay(); return; }
     let i = currentViewIndex();
     if (i < 0) i = -1;
     if (state.shuffle && v.length > 1) {
@@ -561,7 +662,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     if (!t) return;
     const { artist, title } = splitName(t.name);
     $('nTitle').textContent = title;
-    $('nSub').textContent = (artist ? artist + ' · ' : '') + (t.local ? '本地文件' : fmtSize(t.size));
+    $('nSub').textContent = (artist ? artist + ' · ' : '') + (t.local ? '本地文件' : fmtSize(t.size)) +
+      (state.srcLabel ? ' · ' + state.srcLabel : '');
+    $('nSub').title = audio.currentSrc || '';
     $('cover').textContent = t.local ? '📁' : '♪';
     document.title = title + (artist ? ' - ' + artist : '') + ' · C418 音乐库';
     if ('mediaSession' in navigator && window.MediaMetadata) {
@@ -676,6 +779,13 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   });
   $('btnRefresh').addEventListener('click', () => { loadTracks(true); });
   $('search').addEventListener('input', () => { rebuild(); });
+  $('unblock').addEventListener('click', (e) => {
+    e.stopPropagation();
+    showUnblock(false);
+    state.wantPlay = false;
+    if (!state.cur && state.view.length) return play(state.view[0]);
+    requestPlay();
+  });
 
   document.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
@@ -713,7 +823,14 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   audio.addEventListener('durationchange', syncDuration);
   audio.addEventListener('timeupdate', () => { syncProgress(); if (Math.floor(audio.currentTime) % 10 === 0) savePrefs(); });
   audio.addEventListener('waiting', () => { $('nSub').dataset.buffering = '1'; });
-  audio.addEventListener('playing', () => { delete $('nSub').dataset.buffering; });
+  audio.addEventListener('playing', () => {
+    delete $('nSub').dataset.buffering;
+    state.wantPlay = false;
+    clearWatchdog();
+    showUnblock(false);
+    const label = srcLabelOf(audio.currentSrc || audio.src);
+    if (label && label !== state.srcLabel) { state.srcLabel = label; updateNowPlaying(); }
+  });
   audio.addEventListener('error', () => {
     const t = state.cur;
     if (!t || t.local) { if (t) toast('本地文件读取失败：' + t.name); return; }
@@ -722,10 +839,13 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       state.attempt += 1;
       audio.src = urls[state.attempt];
       audio.load();
-      audio.play().catch(() => {});
+      requestPlay(); // 失败重试也从这里走，能被拦截策略识别并提示
+      armWatchdog(t);
       return;
     }
-    toast('播放失败（' + t.name + '），可能文件还没上传到仓库');
+    clearWatchdog();
+    const reason = audio.error ? '（错误码 ' + audio.error.code + '）' : '';
+    toast('播放失败' + reason + '：' + t.name + '，可能文件还没传到仓库');
     state.attempt = 0;
   });
 
@@ -734,9 +854,20 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       if (state.view.length) return play(state.view[0]);
       return toast('列表是空的');
     }
-    if (audio.paused) audio.play().catch(() => toast('浏览器拦截了播放，请再点一次'));
+    if (audio.paused) requestPlay();
     else audio.pause();
   }
+
+  /* 被自动播放策略拦过之后，下一次任意点击都算用户手势，直接重试 */
+  window.addEventListener('pointerdown', (e) => {
+    if (!state.wantPlay) return;
+    state.wantPlay = false;
+    showUnblock(false);
+    // 点列表/播放键/按钮时它们自己会发起播放，避免重放上一首
+    const t = e.target;
+    if (t && t.closest && t.closest('#list, #btnPlay, #btnPlayAll, #unblock')) return;
+    requestPlay();
+  }, true);  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.wantPlay) requestPlay(); });
 
   /* ---------- 拖放本地文件 ---------- */
   let dragDepth = 0;
@@ -769,6 +900,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     if (!audio.canPlayType('audio/mpeg')) toast('当前浏览器不支持 MP3 播放');
     const flacOk = audio.canPlayType('audio/flac') || audio.canPlayType('audio/x-flac');
     if (!flacOk) $('warnFlac').hidden = false;
+    if (IS_FILE) toast('当前是本地文件打开，音频走 GitHub CDN；部署到 GitHub Pages 会更快更稳', 5000);
 
     const hash = decodeURIComponent(location.hash.replace(/^#/, ''));
     loadTracks(false).then(() => {
