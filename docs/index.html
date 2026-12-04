@@ -52,6 +52,8 @@ header{display:flex; align-items:center; gap:16px; padding:18px 2px 14px; flex-w
   border:1px solid #2b5e45;color:#bff8d9;font-weight:600;transition:.18s;white-space:nowrap
 }
 .playall:hover{border-color:var(--accent-dim);color:#e6fff2}
+.playall.ghost{background:linear-gradient(180deg,#1a222c,#121820);border-color:#2a3745;color:#c3d3e3}
+.playall.ghost:hover{border-color:#3b4c5f;color:#e9f2fb}
 .warn{font-size:12px;color:#ffd479;background:#2a2314;border:1px solid #4a3c17;padding:4px 9px;border-radius:8px}
 
 /* ---------- 列表 ---------- */
@@ -137,6 +139,36 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 #unblock.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 #unblock:hover{filter:brightness(1.06)}
 
+/* ---------- 仓库选择 ---------- */
+#repoMask{position:fixed;inset:0;z-index:70;background:rgba(6,10,14,.74);backdrop-filter:blur(3px);display:none;place-items:center;padding:18px}
+#repoMask.show{display:grid}
+.repopanel{width:min(540px,100%);max-height:min(640px,88vh);display:flex;flex-direction:column;background:linear-gradient(180deg,#161d27,#0f141b);border:1px solid #2a3745;border-radius:18px;box-shadow:0 30px 80px -20px #000;overflow:hidden}
+.repopanel h2{margin:0;font-size:15px;font-weight:650;padding:16px 18px 4px}
+.repopanel .sub{font-size:12px;color:var(--muted);padding:0 18px 12px;line-height:1.55}
+.repopanel .rsearch{padding:0 18px 12px}
+.repopanel .rsearch input{width:100%;padding:9px 12px;border-radius:10px;background:#0d1218;border:1px solid var(--line);color:var(--text);outline:none;transition:.18s}
+.repopanel .rsearch input:focus{border-color:var(--accent-dim);box-shadow:0 0 0 3px rgba(100,230,165,.09)}
+.rlist{flex:1;overflow-y:auto;padding:0 10px 8px;margin:0;list-style:none;min-height:120px}
+.rlist::-webkit-scrollbar{width:10px}
+.rlist::-webkit-scrollbar-thumb{background:#25303d;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+.rrow{display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border-radius:10px;cursor:pointer;transition:background .14s}
+.rrow:hover{background:#1a222c}
+.rrow.on{background:rgba(100,230,165,.08)}
+.rrow .rcell{flex:1;min-width:0}
+.rrow .rname{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .rmeta{font-size:11.5px;color:var(--dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .rcheck{margin-left:auto;flex:0 0 auto;color:var(--accent);opacity:0;transition:.14s;margin-top:1px}
+.rrow.on .rcheck{opacity:1}
+.rrow .rcheck svg{width:17px;height:17px;display:block}
+.rfoot{display:flex;gap:10px;align-items:center;padding:12px 18px;border-top:1px solid var(--line);flex-wrap:wrap}
+.rfoot .hint{font-size:12px;color:var(--dim);margin-right:auto;min-width:0}
+.rbtn{padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-weight:600;transition:.16s;white-space:nowrap}
+.rbtn:hover{border-color:#33404f}
+.rbtn.primary{background:linear-gradient(180deg,#1c3b2e,#152a22);border-color:#2b5e45;color:#bff8d9}
+.rbtn.primary:hover{border-color:var(--accent-dim);color:#e6fff2}
+.rbtn:disabled{opacity:.45;cursor:not-allowed}
+.rempty{padding:26px 16px;text-align:center;color:var(--dim);font-size:12.5px}
+
 @media (max-width:820px){
   .app{padding:0 10px}
   header{padding:12px 2px 10px; gap:10px}
@@ -170,11 +202,12 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       <span id="warnFlac" class="warn" hidden>当前浏览器不支持 FLAC</span>
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="search" type="search" placeholder="搜索歌曲（/）" autocomplete="off" spellcheck="false">
+        <input id="search" type="search" placeholder="搜索歌曲或仓库（/）" autocomplete="off" spellcheck="false">
       </div>
       <button class="iconbtn" id="btnRefresh" title="重新扫描仓库">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
       </button>
+      <button class="playall ghost" id="btnRepos" title="搜索并选择要读取的 GitHub 仓库（G）">仓库</button>
       <button class="playall" id="btnPlayAll">播放全部</button>
     </div>
   </header>
@@ -247,18 +280,44 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 <button id="unblock">▶ 点这里播放</button>
 <div id="toast" role="status" aria-live="polite"></div>
 
+<div id="repoMask" role="dialog" aria-modal="true" aria-label="选择音乐仓库">
+  <div class="repopanel">
+    <h2>搜索仓库</h2>
+    <div class="sub">勾选要合并进播放器的仓库（账号 <b id="repoOwner">xyj-music</b> 下的公开仓库）。播放器会扫描这些仓库里的音频文件，按仓库名/歌名都能搜到。</div>
+    <div class="rsearch">
+      <input id="repoSearch" type="search" placeholder="搜索仓库名…（回车可直接添加）" autocomplete="off" spellcheck="false">
+    </div>
+    <ul class="rlist" id="repoList"></ul>
+    <div class="rfoot">
+      <span class="hint" id="repoHint"></span>
+      <button class="rbtn" id="repoCancel">取消</button>
+      <button class="rbtn primary" id="repoApply">应用</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function () {
   'use strict';
 
   /* ============ 配置 ============ */
   const OWNER = 'xyj-music';
-  const REPO = 'music';
+  const REPO = 'music';            // 默认仓库（也是 Pages 站点所在的仓库）
   const BRANCH = 'main';
-  const CACHE_KEY = 'c418-player-cache-v1';
+  const DEFAULT_REPOS = ['music']; // 默认只看这一个仓库，可在「仓库」面板里加
+  const CACHE_KEY = 'c418-player-cache-v2';
+  const REPO_LIST_KEY = 'c418-player-repolist-v1';
   const PREF_KEY = 'c418-player-prefs-v1';
   const CACHE_TTL = 30 * 60 * 1000; // 列表缓存 30 分钟
+  const REPO_LIST_TTL = 10 * 60 * 1000; // 仓库列表缓存 10 分钟
   const AUDIO_RE = /\.(mp3|flac|m4a|aac|ogg|oga|opus|wav)$/i;
+  // 当前页面所在仓库（部署在 xxx.github.io/music/ 时就是 music），
+  // 只有这个仓库的音频能用同源 ./ 路径；别的仓库必须走 jsDelivr / raw。
+  const SITE_REPO = (function () {
+    const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+    if (!m) return '';
+    return (location.pathname.split('/').filter(Boolean)[0] || '').toLowerCase();
+  })();
   // 本地双击 index.html 打开时（file://），同目录没有音频文件，必须直接走 CDN，
   // 否则会先试 ./xxx.mp3 失败、再异步重试，异步的 play() 会被浏览器的自动播放策略拦掉。
   const IS_FILE = location.protocol === 'file:';
@@ -681,6 +740,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 
   /* ============ 状态 ============ */
   const state = {
+    repos: DEFAULT_REPOS.slice(), // 要合并的仓库（GitHub 仓库名）
+    repoCounts: {},   // 每个仓库扫到多少首（用于仓库面板显示）
+    listErr: '',      // 部分仓库加载失败的提示
     remote: [],   // 仓库里的歌
     local: [],    // 拖进来的本地歌
     files: [],    // remote + local
@@ -694,6 +756,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     srcLabel: '',   // 当前实际音源：同源 / jsDelivr / GitHub raw
     wantPlay: false, // 被拦截但用户确实想播
     watchdog: 0,
+    pendingTime: 0,
   };
 
   /* ============ 提示 ============ */
@@ -707,44 +770,98 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   }
 
   /* ============ 播放列表加载 ============ */
+  function trackKey(repo, p) {
+    if (/^https?:\/\//i.test(p)) return 'url:' + p;
+    return (repo || REPO) + '/' + p;
+  }
   function trackFromRemote(f) {
-    return { p: f.p, name: baseName(f.p), size: f.size || 0, local: false };
+    const repo = f.repo || REPO;
+    return {
+      p: f.p,
+      name: f.name || baseName(f.p),
+      size: f.size || 0,
+      local: false,
+      repo: /^https?:\/\//i.test(f.p) ? '' : repo,
+      key: trackKey(repo, f.p),
+    };
   }
   function trackFromLocal(file) {
+    const key = 'local:' + file.name + ':' + file.size;
     return {
-      p: 'local:' + file.name + ':' + file.size,
+      p: key,
+      key: key,
       name: file.name,
       size: file.size,
       local: true,
+      repo: '',
       url: URL.createObjectURL(file),
     };
   }
 
+  function repoSource() {
+    if (!state.repos.length) return '已从 GitHub 同步';
+    return state.repos.length > 1
+      ? '已从 GitHub 同步（' + state.repos.join(' + ') + '）'
+      : '已从 GitHub 同步';
+  }
+
   function applyRemote(list, source) {
-    const remote = list.map(trackFromRemote);
-    EXTRA_TRACKS.forEach((t) => {
-      if (!remote.some((x) => x.name === t.name)) {
-        remote.push({ p: t.p, name: t.name, size: t.size || 0, local: false });
+    // 多个仓库里可能有同一首歌（同名文件）：只留一份，体积大的优先（一般是码率更高那版）
+    const byName = new Map();
+    const order = [];
+    list.concat(EXTRA_TRACKS).forEach((f) => {
+      const t = trackFromRemote(f);
+      const prev = byName.get(t.name);
+      if (!prev) {
+        byName.set(t.name, t);
+        order.push(t.name);
+      } else if ((t.size || 0) > (prev.size || 0)) {
+        byName.set(t.name, t);
       }
     });
+    const remote = order.map((n) => byName.get(n));
+    const counts = {};
+    remote.forEach((t) => { if (t.repo) counts[t.repo] = (counts[t.repo] || 0) + 1; });
+    state.repoCounts = counts;
     state.remote = remote.sort((a, b) => collator.compare(a.name, b.name));
     state.source = source;
     rebuild();
     return true;
   }
 
-  /* 直接问 GitHub：仓库里现在有哪些音频文件 */
-  async function fetchList() {
-    const res = await fetch('https://api.github.com/repos/' + OWNER + '/' + REPO + '/git/trees/' + BRANCH + '?recursive=1', {
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    if (res.status === 403 || res.status === 429) throw new Error('GitHub API 限流，稍再点 ⟳ 重试');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
-    const list = (data.tree || [])
+  /* 直接问 GitHub：这些仓库里现在有哪些音频文件（可同时查多个仓库） */
+  async function fetchRepo(repoName) {
+    const headers = { Accept: 'application/vnd.github+json' };
+    const url = 'https://api.github.com/repos/' + OWNER + '/' + encodeURIComponent(repoName) + '/git/trees/';
+    const getTree = async (branch) => {
+      const res = await fetch(url + branch + '?recursive=1', { headers: headers });
+      if (res.status === 403 || res.status === 429) throw new Error('GitHub API 限流，稍再点 ⟳ 重试');
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(repoName + '：HTTP ' + res.status);
+      return res.json();
+    };
+    let data = await getTree(BRANCH);
+    if (!data) data = await getTree('master'); // 有的仓库默认分支是 master
+    if (!data) throw new Error(repoName + '：仓库不存在或没有 ' + BRANCH + ' 分支');
+    return (data.tree || [])
       .filter((t) => t.type === 'blob' && AUDIO_RE.test(t.path))
-      .map((t) => ({ p: t.path, size: t.size || 0 }));
-    if (!list.length) throw new Error('仓库里还没扫到音频文件');
+      .map((t) => ({ p: t.path, size: t.size || 0, repo: repoName }));
+  }
+
+  async function fetchList() {
+    const repos = state.repos.length ? state.repos.slice() : DEFAULT_REPOS.slice();
+    state.listErr = '';
+    const results = await Promise.allSettled(repos.map((r) => fetchRepo(r)));
+    const list = [];
+    const errs = [];
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') list.push.apply(list, r.value);
+      else errs.push(String((r.reason && r.reason.message) || r.reason));
+    });
+    if (!list.length) {
+      throw new Error(errs.length ? errs.join('；') : '这些仓库里还没扫到音频文件');
+    }
+    if (errs.length) state.listErr = errs.join('；');
     return list;
   }
 
@@ -757,7 +874,8 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     if (!force) {
       try {
         const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-        if (cached && Date.now() - cached.ts < CACHE_TTL && Array.isArray(cached.files) && cached.files.length) {
+        const sameRepos = cached && Array.isArray(cached.repos) && cached.repos.join('|') === state.repos.join('|');
+        if (cached && sameRepos && Date.now() - cached.ts < CACHE_TTL && Array.isArray(cached.files) && cached.files.length) {
           applyRemote(cached.files, '本地缓存');
           finishLoading();
           revalidate(); // 后台再对一遍答案，仓库里新传的歌出现时列表会自己更新
@@ -768,8 +886,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 
     try {
       const list = await fetchList();
-      localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), files: list }));
-      applyRemote(list, '已从 GitHub 同步');
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), repos: state.repos.slice(), files: list }));
+      applyRemote(list, repoSource());
+      if (state.listErr) toast('部分仓库没加载成功：' + state.listErr, 5000);
     } catch (err) {
       if (FALLBACK_FILES.length) {
         applyRemote(FALLBACK_FILES, '离线列表（' + err.message + '）');
@@ -789,16 +908,17 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   async function revalidate() {
     let list;
     try { list = await fetchList(); } catch (e) { return; } // 静默失败，继续用缓存
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), files: list }));
-    const before = state.remote.map((t) => t.p).join('\n');
-    if (before === list.map((t) => t.p).join('\n')) return;
-    const curPath = state.cur ? state.cur.p : '';
-    applyRemote(list, '已从 GitHub 同步');
-    if (curPath) {
-      const again = state.files.find((t) => t.p === curPath);
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), repos: state.repos.slice(), files: list }));
+    const before = state.remote.map((t) => t.key).join('\n');
+    const after = list.map((f) => trackKey(f.repo, f.p)).join('\n');
+    if (before === after) return;
+    const curKey = state.cur ? state.cur.key : '';
+    applyRemote(list, repoSource());
+    if (curKey) {
+      const again = state.files.find((t) => t.key === curKey);
       if (again) { state.cur = again; highlight(); updateNowPlaying(); }
     }
-    toast('歌单已更新，现在是 ' + list.length + ' 首', 2400);
+    toast('歌单已更新，现在是 ' + state.files.length + ' 首', 2400);
   }
 
   function finishLoading() {
@@ -811,16 +931,35 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     state.files = state.remote.concat(state.local);
     const q = $('search').value.trim().toLowerCase();
     state.view = q
-      ? state.files.filter((t) => t.name.toLowerCase().includes(q))
+      ? state.files.filter((t) =>
+          t.name.toLowerCase().includes(q) ||
+          (t.repo && t.repo.toLowerCase().includes(q)) ||
+          (t.local && '本地'.includes(q)))
       : state.files.slice();
 
     const totalBytes = state.files.reduce((s, t) => s + (t.size || 0), 0);
     $('libInfo').textContent =
       state.files.length + ' 首' + (totalBytes ? ' · ' + (totalBytes / 1048576).toFixed(1) + ' MB' : '') +
-      (state.source ? ' · ' + state.source : '');
+      (state.source ? ' · ' + state.source : '') +
+      (state.listErr ? ' · 部分失败' : '');
     $('count').textContent = q ? '筛选 ' + state.view.length + ' / ' + state.files.length : state.files.length + ' 首';
 
+    updateBrandTitle();
     renderList();
+  }
+
+  /* 标题跟着仓库走：只看一个仓库时显示它的名字 */
+  function updateBrandTitle() {
+    const h1 = document.querySelector('.brand h1');
+    if (!h1) return;
+    if (state.repos.length === 1) {
+      const r = state.repos[0];
+      h1.textContent = r === 'music' ? 'C418 音乐库' : r + ' 音乐库';
+    } else {
+      h1.textContent = '我的音乐库';
+    }
+    const btn = $('btnRepos');
+    if (btn) btn.title = '搜索并选择仓库（G）· 当前：' + (state.repos.join(' + ') || '无');
   }
 
   function renderList() {
@@ -847,7 +986,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       li.innerHTML =
         '<span class="idx">' + String(i + 1).padStart(2, '0') + '</span>' +
         '<span class="tname" title="' + t.name.replace(/"/g, '&quot;') + '">' + t.name.replace(/</g, '&lt;') + '</span>' +
-        '<span class="tsize">' + (t.local ? '本地' : fmtSize(t.size)) + '</span>' +
+        '<span class="tsize">' + (t.local ? '本地' : ((state.repos.length > 1 && t.repo ? t.repo + ' · ' : '') + fmtSize(t.size))) + '</span>' +
         '<span class="tstate"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>' +
         '<span class="eq"><i></i><i></i><i></i></span></span>';
       frag.appendChild(li);
@@ -868,11 +1007,14 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   function candidates(t) {
     if (t.local) return [t.url];
     if (/^https?:\/\//i.test(t.p)) return [t.p]; // Release 附件等绝对地址
+    const repo = t.repo || REPO;
     const p = encPath(t.p);
-    const raw = 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + p;
-    const jsd = 'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + REPO + '@' + BRANCH + '/' + p;
-    if (IS_FILE) return [jsd, raw]; // 本地打开时没有「同源」可用，jsDelivr 在国内更通
-    return ['./' + p, jsd, raw];
+    const raw = 'https://raw.githubusercontent.com/' + OWNER + '/' + repo + '/' + BRANCH + '/' + p;
+    const jsd = 'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + repo + '@' + BRANCH + '/' + p;
+    // 只有「站点所在仓库」的音频能走同源 ./ 相对路径，其它仓库必须走 CDN
+    const sameSite = !IS_FILE && repo.toLowerCase() === (SITE_REPO || REPO).toLowerCase();
+    if (sameSite) return ['./' + p, jsd, raw];
+    return [jsd, raw];
   }
 
   function srcLabelOf(url) {
@@ -1035,7 +1177,8 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
         muted: audio.muted,
         shuffle: state.shuffle,
         repeat: state.repeat,
-        cur: state.cur && !state.cur.local ? state.cur.p : null,
+        repos: state.repos.slice(),
+        cur: state.cur && !state.cur.local ? state.cur.key : null,
         time: audio.currentTime || 0,
       }));
     } catch (e) { /* ignore */ }
@@ -1045,6 +1188,10 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     let p = null;
     try { p = JSON.parse(localStorage.getItem(PREF_KEY) || 'null'); } catch (e) { /* ignore */ }
     if (!p) return null;
+    if (Array.isArray(p.repos)) {
+      const repos = p.repos.filter((r) => typeof r === 'string' && /^[A-Za-z0-9._-]+$/.test(r));
+      if (repos.length) state.repos = repos;
+    }
     audio.volume = typeof p.volume === 'number' ? p.volume : 0.85;
     audio.muted = !!p.muted;
     state.shuffle = !!p.shuffle;
@@ -1066,6 +1213,116 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     $('icoRepeat').hidden = state.repeat === 'one';
     $('icoRepeatOne').hidden = state.repeat !== 'one';
     $('btnRepeat').title = '循环：' + ({ off: '关', all: '列表循环', one: '单曲循环' })[state.repeat] + '（R）';
+  }
+
+  /* ============ 仓库搜索 / 选择 ============ */
+  const repoPanel = { sel: [], all: [], q: '', busy: false };
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  async function fetchRepos() {
+    let list = null;
+    try {
+      const cached = JSON.parse(localStorage.getItem(REPO_LIST_KEY) || 'null');
+      if (cached && Date.now() - cached.ts < REPO_LIST_TTL && Array.isArray(cached.repos) && cached.repos.length) list = cached.repos;
+    } catch (e) { /* ignore */ }
+    if (!list) {
+      try {
+        const res = await fetch('https://api.github.com/users/' + OWNER + '/repos?per_page=100&sort=updated', {
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (res.status === 403 || res.status === 429) throw new Error('限流');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        list = data.map((r) => ({ name: r.name, desc: r.description || '', size: r.size || 0 }));
+        localStorage.setItem(REPO_LIST_KEY, JSON.stringify({ ts: Date.now(), repos: list }));
+      } catch (e) {
+        list = [];
+        toast('仓库列表没拉到（' + (e.message || '网络问题') + '），可以手动输入仓库名', 3600);
+      }
+    }
+    // 已选 / 常用仓库一定出现在列表里，API 失败时也能操作
+    ['music', 'xiaozhu'].concat(state.repos).forEach((n) => {
+      if (n && !list.some((r) => r.name === n)) list.push({ name: n, desc: '', size: 0 });
+    });
+    list.sort((a, b) => {
+      const ca = state.repoCounts[a.name] || 0, cb = state.repoCounts[b.name] || 0;
+      if (ca !== cb) return cb - ca;
+      const sa = state.repos.includes(a.name) ? 1 : 0, sb = state.repos.includes(b.name) ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return collator.compare(a.name, b.name);
+    });
+    return list;
+  }
+
+  function updateRepoHint() {
+    $('repoHint').textContent = repoPanel.sel.length ? '已选 ' + repoPanel.sel.length + ' 个仓库' : '至少选一个仓库';
+    $('repoApply').disabled = !repoPanel.sel.length || repoPanel.busy;
+  }
+
+  function renderRepoList() {
+    const ul = $('repoList');
+    ul.innerHTML = '';
+    const q = repoPanel.q;
+    const rows = repoPanel.all.filter((r) =>
+      !q || r.name.toLowerCase().includes(q) || (r.desc || '').toLowerCase().includes(q));
+    if (!rows.length) {
+      ul.innerHTML = '<li class="rempty">没找到匹配的仓库' + (q ? '<br>按回车可以直接添加「' + escapeHtml(q) + '」' : '') + '</li>';
+      updateRepoHint();
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    rows.forEach((r) => {
+      const on = repoPanel.sel.includes(r.name);
+      const li = document.createElement('li');
+      li.className = 'rrow' + (on ? ' on' : '');
+      li.dataset.repo = r.name;
+      const meta = [];
+      if (state.repoCounts[r.name]) meta.push(state.repoCounts[r.name] + ' 首音频');
+      meta.push(state.repos.includes(r.name) ? '当前使用中' : '未使用');
+      if (r.size) meta.push(Math.max(1, Math.round(r.size / 1024)) + ' MB');
+      li.innerHTML =
+        '<div class="rcell"><div class="rname">' + escapeHtml(r.name) + '</div>' +
+        '<div class="rmeta">' + escapeHtml(meta.join(' · ')) + '</div></div>' +
+        '<span class="rcheck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>';
+      frag.appendChild(li);
+    });
+    ul.appendChild(frag);
+    updateRepoHint();
+  }
+
+  async function openRepoPanel() {
+    repoPanel.sel = state.repos.slice();
+    repoPanel.q = '';
+    repoPanel.busy = true;
+    $('repoSearch').value = '';
+    $('repoList').innerHTML = '<li class="rempty">正在获取仓库列表…</li>';
+    $('repoHint').textContent = '';
+    $('repoApply').disabled = true;
+    $('repoMask').classList.add('show');
+    repoPanel.all = await fetchRepos();
+    repoPanel.busy = false;
+    renderRepoList();
+    $('repoSearch').focus();
+  }
+
+  function closeRepoPanel() {
+    $('repoMask').classList.remove('show');
+  }
+
+  function applyRepoSelection() {
+    const sel = repoPanel.sel.slice();
+    if (!sel.length) return toast('至少要选一个仓库');
+    const changed = sel.join('|') !== state.repos.join('|');
+    state.repos = sel;
+    savePrefs();
+    closeRepoPanel();
+    if (!changed) return toast('仓库没有变化');
+    localStorage.removeItem(CACHE_KEY);
+    toast('正在扫描 ' + sel.join(' + ') + ' …', 2400);
+    loadTracks(true);
   }
 
   /* ============ 交互绑定 ============ */
@@ -1111,6 +1368,36 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     play(state.view[0]);
   });
   $('btnRefresh').addEventListener('click', () => { loadTracks(true); });
+  $('btnRepos').addEventListener('click', openRepoPanel);
+  $('repoCancel').addEventListener('click', closeRepoPanel);
+  $('repoApply').addEventListener('click', applyRepoSelection);
+  $('repoMask').addEventListener('click', (e) => { if (e.target.id === 'repoMask') closeRepoPanel(); });
+  $('repoList').addEventListener('click', (e) => {
+    const row = e.target.closest('.rrow');
+    if (!row) return;
+    const name = row.dataset.repo;
+    const i = repoPanel.sel.indexOf(name);
+    if (i >= 0) repoPanel.sel.splice(i, 1); else repoPanel.sel.push(name);
+    renderRepoList();
+  });
+  $('repoSearch').addEventListener('input', (e) => {
+    repoPanel.q = e.target.value.trim().toLowerCase();
+    renderRepoList();
+  });
+  $('repoSearch').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const name = e.target.value.trim()
+      .replace(/^https?:\/\/(www\.)?github\.com\/[^/]+\//i, '')
+      .replace(/\.git$/i, '').replace(/\/+$/, '');
+    if (!name) return;
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) return toast('仓库名只能包含字母、数字、点、横线、下划线');
+    if (!repoPanel.all.some((r) => r.name === name)) repoPanel.all.push({ name: name, desc: '手动添加', size: 0 });
+    if (!repoPanel.sel.includes(name)) repoPanel.sel.push(name);
+    e.target.value = '';
+    repoPanel.q = '';
+    renderRepoList();
+  });
   $('search').addEventListener('input', () => { rebuild(); });
   $('unblock').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1122,6 +1409,10 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 
   document.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
+    if ($('repoMask').classList.contains('show')) {
+      if (e.key === 'Escape') closeRepoPanel();
+      return;
+    }
     if (tag === 'input' || tag === 'textarea') {
       if (e.key === 'Escape') e.target.blur();
       return;
@@ -1129,6 +1420,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     switch (e.key) {
       case ' ': e.preventDefault(); togglePlay(); break;
       case '/': e.preventDefault(); $('search').focus(); break;
+      case 'g': case 'G': e.preventDefault(); openRepoPanel(); break;
       case 'ArrowRight': e.preventDefault(); audio.currentTime = Math.min(audio.currentTime + 5, audio.duration || 0); break;
       case 'ArrowLeft': e.preventDefault(); audio.currentTime = Math.max(audio.currentTime - 5, 0); break;
       case 'ArrowUp': e.preventDefault(); audio.volume = Math.min(1, audio.volume + 0.05); $('vol').value = String(Math.round(audio.volume * 100)); syncMuteUI(); break;
@@ -1239,7 +1531,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     loadTracks(false).then(() => {
       if (!prefs) return;
       if (prefs.cur) {
-        const t = state.files.find((x) => x.p === prefs.cur);
+        const t = state.files.find((x) => x.key === prefs.cur) || state.files.find((x) => x.p === prefs.cur);
         if (t) {
           state.cur = t;
           state.pendingTime = prefs.time || 0;
@@ -1251,7 +1543,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       }
       if (hash && hash.startsWith('play=')) {
         const want = hash.slice(5);
-        const t = state.files.find((x) => x.p === want);
+        const t = state.files.find((x) => x.key === want) || state.files.find((x) => x.p === want);
         if (t) play(t);
       }
     });
