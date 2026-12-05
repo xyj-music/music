@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -749,6 +749,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     view: [],     // 搜索过滤后的列表
     cur: null,
     attempt: 0,
+    dead: null,     // 已彻底播不出来的曲目，避免错误事件反复触发重试
     shuffle: false,
     repeat: 'off', // off | all | one
     seeking: false,
@@ -1004,6 +1005,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   }
 
   /* ============ 播放 ============ */
+  /* jsDelivr 对单个文件有约 20MB 的上限，超了会直接 403；大文件让 raw 先试。 */
+  const CDN_BIG_LIMIT = 19.5 * 1024 * 1024;
+
   function candidates(t) {
     if (t.local) return [t.url];
     if (/^https?:\/\//i.test(t.p)) return [t.p]; // Release 附件等绝对地址
@@ -1013,8 +1017,11 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     const jsd = 'https://cdn.jsdelivr.net/gh/' + OWNER + '/' + repo + '@' + BRANCH + '/' + p;
     // 只有「站点所在仓库」的音频能走同源 ./ 相对路径，其它仓库必须走 CDN
     const sameSite = !IS_FILE && repo.toLowerCase() === (SITE_REPO || REPO).toLowerCase();
-    if (sameSite) return ['./' + p, jsd, raw];
-    return [jsd, raw];
+    const big = (t.size || 0) > CDN_BIG_LIMIT;
+    const out = [];
+    if (sameSite) out.push('./' + p);
+    if (big) out.push(raw, jsd); else out.push(jsd, raw);
+    return out;
   }
 
   function srcLabelOf(url) {
@@ -1029,6 +1036,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
     if (!track) return;
     state.cur = track;
     state.attempt = 0;
+    state.dead = null;
     state.srcLabel = '';
     const urls = candidates(track);
     audio.src = urls[0];
@@ -1059,9 +1067,56 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
         toast('音源加载太慢，自动切换到备用线路…', 2600);
         armWatchdog(track);
       } else {
-        toast('加载失败：三路音源都没通，检查一下网络（或换用 Pages 地址）', 4000);
+        explainFailure(track);
       }
     }, 12000);
+  }
+
+  /* 换到下一条音源线路；返回 false 表示已经没有备用线路了 */
+  function advanceSrc(track) {
+    if (state.dead === track) return false;
+    const urls = candidates(track);
+    if (state.attempt + 1 >= urls.length) return false;
+    state.attempt += 1;
+    audio.src = urls[state.attempt];
+    audio.load();
+    requestPlay(); // 失败重试也从这里走，能被拦截策略识别并提示
+    armWatchdog(track);
+    toast('这条线路没通，自动换备用线路…', 2200);
+    return true;
+  }
+
+  /* 出错时用一次 Range 请求问清楚到底是哪条线路的问题，避免把 CDN 故障说成「格式不支持」 */
+  function probeSrc(url) {
+    return new Promise((resolve) => {
+      let ctl = null;
+      try { ctl = new AbortController(); } catch (e) { resolve({ status: 0 }); return; }
+      const timer = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, 8000);
+      fetch(url, { method: 'GET', headers: { Range: 'bytes=0-1' }, signal: ctl.signal, cache: 'no-store' })
+        .then((r) => { clearTimeout(timer); resolve({ status: r.status }); })
+        .catch(() => { clearTimeout(timer); resolve({ status: 0 }); });
+    });
+  }
+
+  let failureSeq = 0;
+  function explainFailure(track) {
+    clearWatchdog();
+    state.dead = track;
+    state.attempt = 0;
+    const seq = ++failureSeq;
+    const code = audio.error ? audio.error.code : 0;
+    const last = audio.currentSrc || audio.src || '';
+    const label = srcLabelOf(last) || '线路';
+    probeSrc(last).then((r) => {
+      if (seq !== failureSeq || state.cur !== track) return;
+      let msg;
+      if (r.status === 404) msg = '播放失败：' + label + ' 返回 404（这条 CDN 还没缓存这个文件），备用线路也没通，稍后再点一次';
+      else if (r.status === 403) msg = '播放失败：' + label + ' 返回 403（文件超过 20MB 或触发限流），备用线路也没通，稍后再试';
+      else if (r.status === 0) msg = '播放失败：' + label + ' 连不上（网络被拦或超时），备用线路也没通';
+      else if (code === 3) msg = '播放失败：文件解码失败（可能文件损坏）：' + track.name;
+      else msg = '播放失败：' + track.name + '（' + label + ' 返回 ' + r.status + '，错误码 ' + code + '）';
+      toast(msg, 6500);
+    });
   }
 
   /* 统一走这里播放，专门处理浏览器的自动播放拦截（Edge/Chrome/Safari 都有） */
@@ -1082,6 +1137,13 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       return;
     }
     if (name === 'NotSupportedError') {
+      // 媒体元素报「不支持」绝大多数时候不是格式问题，而是这条线路返回了 403/404 错误页
+      const t = state.cur;
+      if (t && !t.local) {
+        if (state.dead === t) return;
+        if (advanceSrc(t)) return;
+        return explainFailure(t);
+      }
       toast('这个格式当前浏览器不支持播放');
       return;
     }
@@ -1458,20 +1520,12 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
   });
   audio.addEventListener('error', () => {
     const t = state.cur;
-    if (!t || t.local) { if (t) toast('本地文件读取失败：' + t.name); return; }
-    const urls = candidates(t);
-    if (state.attempt + 1 < urls.length) {
-      state.attempt += 1;
-      audio.src = urls[state.attempt];
-      audio.load();
-      requestPlay(); // 失败重试也从这里走，能被拦截策略识别并提示
-      armWatchdog(t);
-      return;
-    }
-    clearWatchdog();
-    const reason = audio.error ? '（错误码 ' + audio.error.code + '）' : '';
-    toast('播放失败' + reason + '：' + t.name + '，可能文件还没传到仓库');
-    state.attempt = 0;
+    if (!t) return;
+    if (!audio.error) return; // 换音源/load() 中断时的空错误事件，忽略
+    if (state.dead === t) return; // 已经判死刑了，别再进重试循环
+    if (t.local) { toast('本地文件读取失败：' + t.name); return; }
+    if (advanceSrc(t)) return;
+    explainFailure(t);
   });
 
   function togglePlay() {
@@ -1479,8 +1533,10 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
       if (state.view.length) return play(state.view[0]);
       return toast('列表是空的');
     }
-    if (audio.paused) requestPlay();
-    else audio.pause();
+    if (audio.paused) {
+      if (state.dead === state.cur) return play(state.cur); // 上次彻底失败，重新从第一条线路试
+      requestPlay();
+    } else audio.pause();
   }
 
   /* 被自动播放策略拦过之后，下一次任意点击都算用户手势，直接重试 */
